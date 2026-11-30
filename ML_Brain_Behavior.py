@@ -14,10 +14,11 @@ from pls_da import pls_da
 from svm_da import svm_da
 from plot_top_regions import plot_top_regions, plot_top_regions_fine, plot_top_regions_mean_ci
 from check_group_representations import check_group_representation
+from random_forest import rf_classification
 
-
-perform_norm_modeling = False
-select_extremes = False
+model = "RF" # options #SVC, SV_reg, PLS_DA, PLS_reg, RF
+perform_norm_modeling = True
+select_extremes = True
 kernel='linear' # choose 'linear' or 'rbf'
 brain_metric = 'cortical_thickness_VSA'
 # ef_col = 'BRIEF2_GEC_T_score'
@@ -83,16 +84,20 @@ else:
         final_brain_df['Group'].isin(['HR+', 'HR-'])][["Identifiers"]
                             + brain_cols].dropna(subset=brain_cols).copy().reset_index(drop=True)
 
-# perform_pls_regression(final_brain_df, brain_cols, df_hr_z, ef_col, perform_norm_modeling)
-# pls_da(final_brain_df, brain_cols, df_hr_z, ef_col, perform_norm_modeling, select_extremes)
-
-# mean_auc, p_value, importance_df, df_all = svm_da(final_brain_df, brain_cols, df_hr_z, ef_col,
-#                                                   perform_norm_modeling, select_extremes, kernel)
-# if importance_df is not None:
-#   plot_top_regions_fine(df_all, importance_df, ef_col, perform_norm_modeling, n_top=9)
-
-# plot_top_regions_mean_ci(df_all, importance_df, ef_col, n_top=9, show_points=True)
-# check_group_representation(df_all, ef_col, group_col='Group')
-
-mean_rho, mean_r2, df_all = svr_reg(final_brain_df, brain_cols, df_hr_z, ef_col, perform_norm_modeling, select_extremes)
+if model == "PLS_reg":
+    perform_pls_regression(final_brain_df, brain_cols, df_hr_z, ef_col, perform_norm_modeling)
+elif model == "PLS_da":
+    pls_da(final_brain_df, brain_cols, df_hr_z, ef_col, perform_norm_modeling, select_extremes)
+elif model == "SVC":
+    mean_auc, p_value, importance_df, df_all = svm_da(final_brain_df, brain_cols, df_hr_z, ef_col,
+                                                perform_norm_modeling, select_extremes, kernel)
+    if importance_df is not None:
+        plot_top_regions_fine(df_all, importance_df, ef_col, perform_norm_modeling, n_top=9)
+        plot_top_regions_mean_ci(df_all, importance_df, ef_col, n_top=9, show_points=True)
+        check_group_representation(df_all, ef_col, group_col='Group')
+elif model =="SV_reg":
+    mean_rho, mean_r2, df_all = svr_reg(final_brain_df, brain_cols, df_hr_z, ef_col, perform_norm_modeling,
+                                        select_extremes)
+elif model == "RF":
+    rf_classification(final_brain_df, brain_cols, df_hr_z, ef_col,perform_norm_modeling, select_extremes)
 
