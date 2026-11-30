@@ -15,8 +15,9 @@ from svm_da import svm_da
 from plot_top_regions import plot_top_regions, plot_top_regions_fine, plot_top_regions_mean_ci
 from check_group_representations import check_group_representation
 from random_forest import rf_classification
+from mlp_classification import mlp_classification
 
-model = "RF" # options #SVC, SV_reg, PLS_DA, PLS_reg, RF
+model = "mlp" # options #SVC, SV_reg, PLS_DA, PLS_reg, RF, mlp
 perform_norm_modeling = True
 select_extremes = True
 kernel='linear' # choose 'linear' or 'rbf'
@@ -101,3 +102,5 @@ elif model =="SV_reg":
 elif model == "RF":
     rf_classification(final_brain_df, brain_cols, df_hr_z, ef_col,perform_norm_modeling, select_extremes)
 
+elif model == "mlp":
+    mlp_classification(final_brain_df, brain_cols, df_hr_z, ef_col,perform_norm_modeling, select_extremes)
