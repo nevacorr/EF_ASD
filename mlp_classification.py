@@ -6,6 +6,8 @@ import matplotlib.pyplot as plt
 from sklearn.neural_network import MLPClassifier
 from sklearn.model_selection import GridSearchCV, StratifiedKFold
 from sklearn.metrics import roc_auc_score, roc_curve
+from sklearn.preprocessing import StandardScaler
+from sklearn.pipeline import Pipeline
 
 
 def mlp_classification(final_brain_df, brain_cols, df_hr, ef_col,
@@ -74,18 +76,15 @@ def mlp_classification(final_brain_df, brain_cols, df_hr, ef_col,
         n_splits=5, shuffle=True, random_state=43
     )
 
-    mlp = MLPClassifier(
-        solver='lbfgs',
-        max_iter=2000,
-        random_state=42
-    )
+    pipeline = Pipeline([
+        ('scaler', StandardScaler()),
+        ('mlp', MLPClassifier(solver='lbfgs', max_iter=2000, random_state=42))
+    ])
 
     param_grid = {
-   #     'hidden_layer_sizes': [(5,), (10,), (20,)],
-        'hidden_layer_sizes': [(2,), (3,), (5,), (10,)],
-        'activation': ['relu', 'tanh'],
-        # 'alpha': [0.01, 0.1, 1.0, 10.0]
-        'alpha': [0.001, 0.01, 0.1, 1.0, 10.0, 100.0]
+        'mlp__hidden_layer_sizes': [(2,), (3,), (5,), (10,)],
+        'mlp__activation': ['tanh'],
+        'mlp__alpha': [0.001, 0.01, 0.1, 1.0, 10.0, 100.0]
     }
 
     fold_auc = []
@@ -101,7 +100,7 @@ def mlp_classification(final_brain_df, brain_cols, df_hr, ef_col,
         y_train, y_test = y.iloc[train_idx], y.iloc[test_idx]
 
         grid = GridSearchCV(
-            mlp,
+            pipeline,
             param_grid,
             scoring='roc_auc',
             cv=inner_cv,
