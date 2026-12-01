@@ -3,18 +3,19 @@ from sklearn.pipeline import Pipeline
 from sklearn.model_selection import GridSearchCV
 import pandas as pd
 import numpy as np
-from sklearn.model_selection import StratifiedKFold
+from sklearn.model_selection import StratifiedKFold, RepeatedStratifiedKFold
 from sklearn.metrics import roc_auc_score
 from sklearn.preprocessing import StandardScaler
 from tqdm import tqdm
 from joblib import Parallel, delayed
 from matplotlib import pyplot as plt
 
-def svm_da(final_brain_df, brain_cols, df_hr, ef_col, perform_norm_modeling, select_extremes, kernel):
 
-    # ---------------------------------------------------------
-    # Prepare data
-    # ---------------------------------------------------------
+def svm_da(final_brain_df, brain_cols, df_hr, ef_col,
+           perform_norm_modeling, select_extremes, kernel,
+           n_repeats=20):
+
+    # ---------------- Prepare data ----------------
     if perform_norm_modeling:
         brain_cols = [col + '_z' for col in brain_cols]
 
@@ -32,10 +33,9 @@ def svm_da(final_brain_df, brain_cols, df_hr, ef_col, perform_norm_modeling, sel
     X_brain = df_all[brain_cols].copy()
     y_EF = df_all[ef_col].copy()
 
+    # ---------------- Define classification groups ----------------
     if select_extremes:
-        # ---------------------------------------------------------
-        # Select extreme EF groups
-        # ---------------------------------------------------------
+
         q_low = y_EF.quantile(0.25)
         q_high = y_EF.quantile(0.75)
 
@@ -47,24 +47,22 @@ def svm_da(final_brain_df, brain_cols, df_hr, ef_col, perform_norm_modeling, sel
         # 0 = Low EF, 1 = High EF
         y_group = (y_group > q_high).astype(int)
 
-        print(
-            f"SVM subjects in extreme groups: {len(y_group)} "
-            f"(Low EF: {(y_group == 0).sum()}, "
-            f"High EF: {(y_group == 1).sum()})"
-        )
-        # plot_svm_boundary_2d(X_group, y_group)
     else:
+
         q_low = y_EF.quantile(0.25)
         q_high = y_EF.quantile(0.75)
+
         X_group = X_brain.reset_index(drop=True)
-        y_group = pd.Series(np.where(y_EF < q_low, 0, np.where(y_EF > q_high, 2, 1)))
-        print(y_group.value_counts().sort_index())
-    # ---------------------------------------------------------
-    # Same nested CV structure as PLS
-    # ---------------------------------------------------------
-    outer_cv = StratifiedKFold(
+
+        y_group = pd.Series(
+            np.where(y_EF < q_low, 0,
+                     np.where(y_EF > q_high, 2, 1))
+        )
+
+    # ---------------- Nested CV ----------------
+    outer_cv = RepeatedStratifiedKFold(
         n_splits=5,
-        shuffle=True,
+        n_repeats=n_repeats,
         random_state=42
     )
 
@@ -74,30 +72,52 @@ def svm_da(final_brain_df, brain_cols, df_hr, ef_col, perform_norm_modeling, sel
         random_state=43
     )
 
-    # ---------------------------------------------------------
-    # SVM pipeline
-    #
-    # Scaling happens separately within each CV fold.
-    # ---------------------------------------------------------
+    # ---------------- SVM pipeline ----------------
     pipeline = Pipeline([
         ('scaler', StandardScaler()),
-        ('svm', SVC(kernel=kernel, decision_function_shape='ovo'))
+        ('svm', SVC(
+            kernel=kernel,
+            decision_function_shape='ovo'
+        ))
     ])
 
-    # Tune the SVM regularization parameter
+    # ---------------- Parameter grid ----------------
     if kernel == 'linear':
-        param_grid = {'svm__C': [0.001, 0.01, 0.1, 1, 10, 100]}
-    else:  # rbf
+
+        param_grid = {
+            'svm__C': [0.001, 0.01, 0.1, 1, 10, 100]
+        }
+
+    else:
+
         param_grid = {
             'svm__C': [0.01, 0.1, 1, 10, 100],
             'svm__gamma': ['scale', 0.001, 0.01, 0.1]
         }
-    # ---------------------------------------------------------
-    # Nested CV
-    # ---------------------------------------------------------
-    fold_aucs = []
 
-    for train_idx, test_idx in outer_cv.split(X_group, y_group):
+    # ---------------- Store out-of-fold predictions ----------------
+    if select_extremes:
+
+        repeat_scores = np.full(
+            (n_repeats, len(y_group)), np.nan
+        )
+
+    else:
+
+        pairs = [(0, 1), (0, 2), (1, 2)]
+
+        repeat_scores = {
+            pair: np.full(
+                (n_repeats, len(y_group)), np.nan
+            )
+            for pair in pairs
+        }
+
+    # ---------------- Repeated outer CV ----------------
+    for split_idx, (train_idx, test_idx) in enumerate(
+            outer_cv.split(X_group, y_group)):
+
+        repeat = split_idx // 5
 
         X_train = X_group.iloc[train_idx]
         X_test = X_group.iloc[test_idx]
@@ -108,107 +128,95 @@ def svm_da(final_brain_df, brain_cols, df_hr, ef_col, perform_norm_modeling, sel
         grid = GridSearchCV(
             pipeline,
             param_grid,
-            scoring='roc_auc' if select_extremes else 'balanced_accuracy',
+            scoring='roc_auc' if select_extremes
+                    else 'balanced_accuracy',
             cv=inner_cv,
             n_jobs=-1
         )
 
         grid.fit(X_train, y_train)
-        # Continuous SVM decision score
+
+        # Continuous SVM decision scores
         y_test_score = grid.decision_function(X_test)
 
         if select_extremes:
-            fold_auc = roc_auc_score(y_test,y_test_score)
+
+            repeat_scores[repeat, test_idx] = y_test_score
+
         else:
-            pairs = [(0, 1), (0, 2), (1, 2)]  # same order as the score columns
+
             y_arr = y_test.to_numpy()
-            pair_aucs = []
+
             for col, (a, b) in enumerate(pairs):
+
                 m = np.isin(y_arr, [a, b])
-                pair_aucs.append(roc_auc_score((y_arr[m] == a).astype(int),
-                                               y_test_score[m, col]))
-            fold_auc = np.mean(pair_aucs)
-        fold_aucs.append(fold_auc)
 
-    mean_auc = np.mean(fold_aucs)
+                repeat_scores[(a, b)][repeat, test_idx[m]] = (
+                    y_test_score[m, col]
+                )
 
-    print(f"\n{ef_col} SVM nested CV AUC: {mean_auc:.3f}")
-    print(f"normative modeling: {perform_norm_modeling}, "
-          f"extremes only: {select_extremes}, kernel: {kernel}")
+    # ---------------- Calculate pooled AUC for each repetition ----------------
+    repeat_aucs = []
 
-    # # ---------------------------------------------------------
-    # # Permutation test
-    # # ---------------------------------------------------------
-    # n_permutations = 1000
-    #
-    # def svm_permutation(seed):
-    #
-    #     rng = np.random.RandomState(seed)
-    #
-    #     y_perm = pd.Series(
-    #         rng.permutation(y_group.values)
-    #     )
-    #
-    #     perm_fold_aucs = []
-    #
-    #     for train_idx, test_idx in outer_cv.split(
-    #         X_group, y_perm
-    #     ):
-    #
-    #         X_train = X_group.iloc[train_idx]
-    #         X_test = X_group.iloc[test_idx]
-    #
-    #         y_train = y_perm.iloc[train_idx]
-    #         y_test = y_perm.iloc[test_idx]
-    #
-    #         grid = GridSearchCV(
-    #             pipeline,
-    #             param_grid,
-    #             scoring='roc_auc',
-    #             cv=inner_cv,
-    #             n_jobs=-1
-    #         )
-    #
-    #         grid.fit(X_train, y_train)
-    #
-    #         y_test_score = grid.decision_function(X_test)
-    #
-    #         perm_fold_aucs.append(
-    #             roc_auc_score(
-    #                 y_test,
-    #                 y_test_score
-    #             )
-    #         )
-    #
-    #     return np.mean(perm_fold_aucs)
-    #
-    # perm_aucs = Parallel(n_jobs=-1)(
-    #     delayed(svm_permutation)(seed)
-    #     for seed in tqdm(
-    #         range(n_permutations),
-    #         desc="SVM permutation test"
-    #     )
-    # )
+    for repeat in range(n_repeats):
 
-    # perm_aucs = np.array(perm_aucs)
-    #
-    # p_value = (
-    #     np.sum(perm_aucs >= mean_auc) + 1
-    # ) / (
-    #     n_permutations + 1
-    # )
-    #
-    # print(f"{ef_col} SVM permutation p-value: {p_value:.3f}")
+        if select_extremes:
 
-    p_value=None
+            scores = repeat_scores[repeat]
 
-    # ---------------------------------------------------------
-    # Final SVM feature weights
-    # ---------------------------------------------------------
+            pooled_auc = roc_auc_score(
+                y_group,
+                scores
+            )
+
+        else:
+
+            pair_aucs = []
+
+            y_array = y_group.to_numpy()
+
+            for a, b in pairs:
+
+                m = np.isin(y_array, [a, b])
+
+                scores = repeat_scores[(a, b)][repeat, m]
+
+                pair_auc = roc_auc_score(
+                    (y_array[m] == a).astype(int),
+                    scores
+                )
+
+                pair_aucs.append(pair_auc)
+
+            pooled_auc = np.mean(pair_aucs)
+
+        repeat_aucs.append(pooled_auc)
+
+    repeat_aucs = np.array(repeat_aucs)
+
+    mean_auc = np.mean(repeat_aucs)
+    sd_auc = np.std(repeat_aucs, ddof=1)
+
+    print(
+        f"\n{ef_col} SVM repeated CV AUC: "
+        f"{mean_auc:.3f} (SD {sd_auc:.3f})"
+    )
+
+    print("Pooled AUC by repetition:")
+    print(np.round(repeat_aucs, 3))
+
+    print(
+        f"Normative modeling: {perform_norm_modeling}, "
+        f"Extremes only: {select_extremes}, "
+        f"Kernel: {kernel}"
+    )
+
+    # ---------------- Final SVM feature weights ----------------
     final_grid = GridSearchCV(
         pipeline,
         param_grid,
-        scoring='roc_auc' if select_extremes else 'balanced_accuracy',
+        scoring='roc_auc' if select_extremes
+                else 'balanced_accuracy',
         cv=inner_cv,
         n_jobs=-1
     )
@@ -218,7 +226,9 @@ def svm_da(final_brain_df, brain_cols, df_hr, ef_col, perform_norm_modeling, sel
     best_svm = final_grid.best_estimator_.named_steps['svm']
 
     if kernel == 'linear':
+
         if select_extremes:
+
             weights = best_svm.coef_[0]
 
             importance_df = pd.DataFrame({
@@ -229,8 +239,10 @@ def svm_da(final_brain_df, brain_cols, df_hr, ef_col, perform_norm_modeling, sel
                 by='Abs_Weight',
                 ascending=False
             )
+
         else:
-            weights = best_svm.coef_  # (3, n_features)
+
+            weights = best_svm.coef_
 
             importance_df = pd.DataFrame({
                 'Region': brain_cols,
@@ -240,102 +252,14 @@ def svm_da(final_brain_df, brain_cols, df_hr, ef_col, perform_norm_modeling, sel
                 by='Abs_Weight',
                 ascending=False
             )
+
         print(f"\n{ef_col} Top 10 SVM feature weights:")
         print(importance_df.head(10).to_string(index=False))
+
     else:
-        importance_df=None
-        print("RPF kernel: no feature weights available")
+
+        importance_df = None
+
+    p_value = None
 
     return mean_auc, p_value, importance_df, df_all
-
-def plot_svm_boundary_2d(X, y):
-    """
-    Fit a linear SVM and visualize its classification boundary
-    in a 2-D space defined by the two most important SVM directions.
-    """
-
-    # ---------------------------------------------------------
-    # Standardize the brain measures
-    # ---------------------------------------------------------
-    scaler = StandardScaler()
-    X_scaled = scaler.fit_transform(X)
-
-    # ---------------------------------------------------------
-    # Fit linear SVM
-    # ---------------------------------------------------------
-    svm = SVC(kernel='linear', C=1)
-    svm.fit(X_scaled, y)
-
-    # ---------------------------------------------------------
-    # SVM weight vector
-    # ---------------------------------------------------------
-    w = svm.coef_[0]
-
-    # First direction = SVM weight vector
-    direction1 = w / np.linalg.norm(w)
-
-    # Find a second direction orthogonal to direction1.
-    # We use PCA on the data after removing the SVM direction.
-    X_remaining = X_scaled - np.outer(
-        X_scaled @ direction1,
-        direction1
-    )
-
-    _, _, vh = np.linalg.svd(X_remaining, full_matrices=False)
-
-    direction2 = vh[0]
-
-    # Make sure direction2 is orthogonal to direction1
-    direction2 = direction2 - (
-        direction2 @ direction1
-    ) * direction1
-    direction2 = direction2 / np.linalg.norm(direction2)
-
-    # ---------------------------------------------------------
-    # Project subjects into 2-D
-    # ---------------------------------------------------------
-    x1 = X_scaled @ direction1
-    x2 = X_scaled @ direction2
-
-    # ---------------------------------------------------------
-    # Calculate SVM boundary in this 2-D representation
-    # ---------------------------------------------------------
-    # Since direction1 is the SVM weight direction,
-    # the boundary is approximately vertical in this projection.
-    boundary_x1 = -svm.intercept_[0] / np.linalg.norm(w)
-
-    # ---------------------------------------------------------
-    # Plot
-    # ---------------------------------------------------------
-    plt.figure(figsize=(8, 7))
-
-    low = y.to_numpy() == 0
-    high = y.to_numpy() == 1
-
-    plt.scatter(
-        x1[low],
-        x2[low],
-        label='Low EF',
-        alpha=0.75
-    )
-
-    plt.scatter(
-        x1[high],
-        x2[high],
-        label='High EF',
-        alpha=0.75
-    )
-
-    plt.axvline(
-        boundary_x1,
-        linestyle='--',
-        linewidth=2,
-        label='SVM boundary'
-    )
-
-    plt.xlabel('SVM direction')
-    plt.ylabel('Orthogonal brain-data direction')
-    plt.title('Linear SVM classification of extreme EF groups')
-    plt.legend()
-    plt.tight_layout()
-    plt.show()
