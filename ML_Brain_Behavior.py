@@ -18,7 +18,7 @@ from random_forest import rf_classification
 from mlp_classification import mlp_classification
 from gaussian_process_classifier import gaussian_process_classification
 
-model = "gcp" # options #SVC, SV_reg, PLS_DA, PLS_reg, RF, mlp, gcp
+model = "gpc" # options #SVC, SV_reg, PLS_DA, PLS_reg, RF, mlp, gcp
 perform_norm_modeling = True
 select_extremes = True
 kernel='linear' # choose 'linear' or 'rbf'

@@ -4,8 +4,8 @@ import pandas as pd
 import matplotlib.pyplot as plt
 
 from sklearn.gaussian_process import GaussianProcessClassifier
-from sklearn.gaussian_process.kernels import RBF
-from sklearn.model_selection import StratifiedKFold
+from sklearn.gaussian_process.kernels import RBF, Matern, ConstantKernel
+from sklearn.model_selection import GridSearchCV, StratifiedKFold
 from sklearn.metrics import roc_auc_score, roc_curve
 from sklearn.preprocessing import StandardScaler
 from sklearn.pipeline import Pipeline
@@ -29,7 +29,6 @@ def gaussian_process_classification(
     # ---------------- Define classification groups ----------------
     if select_extremes:
 
-        # Bottom and top quartiles only
         q_low = y_ef.quantile(0.25)
         q_high = y_ef.quantile(0.75)
 
@@ -40,30 +39,16 @@ def gaussian_process_classification(
 
         y = (y_ef > q_high).astype(int)
 
-        print(
-            f"GPC subjects in extreme groups: {len(y)} "
-            f"(Low EF: {(y == 0).sum()}, "
-            f"High EF: {(y == 1).sum()})"
-        )
-
     else:
 
-        # Median split
         q_median = y_ef.median()
         y = (y_ef > q_median).astype(int)
-
-        print(
-            f"GPC subjects: {len(y)} "
-            f"(Low EF: {(y == 0).sum()}, "
-            f"High EF: {(y == 1).sum()})"
-        )
 
     # ---------------- Check data ----------------
     assert X.shape[0] == len(y)
     assert y.nunique() == 2
 
     class_counts = y.value_counts()
-    print(f"Class counts: {class_counts.to_dict()}")
 
     assert class_counts.min() >= 5, (
         "At least 5 subjects per class are required for 5-fold CV"
@@ -82,13 +67,47 @@ def gaussian_process_classification(
     pipeline = Pipeline([
         ('scaler', StandardScaler()),
         ('gp', GaussianProcessClassifier(
-            kernel=RBF(length_scale=1.0),
             optimizer='fmin_l_bfgs_b',
             n_restarts_optimizer=5,
             max_iter_predict=200,
             random_state=42
         ))
     ])
+
+    # ---------------- Kernel grid ----------------
+    rbf_kernel = (
+        ConstantKernel(1.0, (0.01, 100.0)) *
+        RBF(
+            length_scale=1.0,
+            length_scale_bounds=(0.01, 100.0)
+        )
+    )
+
+    matern15_kernel = (
+        ConstantKernel(1.0, (0.01, 100.0)) *
+        Matern(
+            length_scale=1.0,
+            length_scale_bounds=(0.01, 100.0),
+            nu=1.5
+        )
+    )
+
+    matern25_kernel = (
+        ConstantKernel(1.0, (0.01, 100.0)) *
+        Matern(
+            length_scale=1.0,
+            length_scale_bounds=(0.01, 100.0),
+            nu=2.5
+        )
+    )
+
+    param_grid = {
+        'gp__kernel': [
+            rbf_kernel,
+            matern15_kernel,
+            matern25_kernel
+        ]
+    }
 
     # ---------------- Outer CV ----------------
     fold_auc = []
@@ -102,18 +121,24 @@ def gaussian_process_classification(
         X_train, X_test = X.iloc[train_idx], X.iloc[test_idx]
         y_train, y_test = y.iloc[train_idx], y.iloc[test_idx]
 
-        # Fit model on training data
-        pipeline.fit(X_train, y_train)
+        grid = GridSearchCV(
+            pipeline,
+            param_grid,
+            scoring='roc_auc',
+            cv=inner_cv,
+            n_jobs=1
+        )
 
-        # Predict probability of high EF
-        y_prob = pipeline.predict_proba(X_test)[:, 1]
+        grid.fit(X_train, y_train)
+
+        y_prob = grid.predict_proba(X_test)[:, 1]
 
         fold_score = roc_auc_score(y_test, y_prob)
         fold_auc.append(fold_score)
 
         print(
             f"Fold {fold} AUC: {fold_score:.3f} "
-            f"| Optimized kernel: {pipeline.named_steps['gp'].kernel_}"
+            f"| Best kernel: {grid.best_params_['gp__kernel']}"
         )
 
         all_true.extend(y_test)
