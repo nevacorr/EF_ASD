@@ -16,8 +16,9 @@ from plot_top_regions import plot_top_regions, plot_top_regions_fine, plot_top_r
 from check_group_representations import check_group_representation
 from random_forest import rf_classification
 from mlp_classification import mlp_classification
+from gaussian_process_classifier import gaussian_process_classification
 
-model = "mlp" # options #SVC, SV_reg, PLS_DA, PLS_reg, RF, mlp
+model = "gcp" # options #SVC, SV_reg, PLS_DA, PLS_reg, RF, mlp, gcp
 perform_norm_modeling = True
 select_extremes = True
 kernel='linear' # choose 'linear' or 'rbf'
@@ -104,3 +105,7 @@ elif model == "RF":
 
 elif model == "mlp":
     mlp_classification(final_brain_df, brain_cols, df_hr_z, ef_col,perform_norm_modeling, select_extremes)
+
+elif model == 'gpc':
+    gpc_auc, gpc_df, gpc_pooled = (
+        gaussian_process_classification(final_brain_df, brain_cols, df_hr_z, ef_col,perform_norm_modeling, select_extremes))
