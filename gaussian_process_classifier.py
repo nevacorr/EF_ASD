@@ -75,30 +75,21 @@ def gaussian_process_classification(
     ])
 
     # ---------------- Kernel grid ----------------
-    rbf_kernel = (
-        ConstantKernel(1.0, (0.01, 100.0)) *
-        RBF(
-            length_scale=1.0,
-            length_scale_bounds=(0.01, 100.0)
-        )
+    rbf_kernel = RBF(
+        length_scale=1.0,
+        length_scale_bounds=(0.0001, 100.0)
     )
 
-    matern15_kernel = (
-        ConstantKernel(1.0, (0.01, 100.0)) *
-        Matern(
-            length_scale=1.0,
-            length_scale_bounds=(0.01, 100.0),
-            nu=1.5
-        )
+    matern15_kernel = Matern(
+        length_scale=1.0,
+        length_scale_bounds=(0.0001, 100.0),
+        nu=1.5
     )
 
-    matern25_kernel = (
-        ConstantKernel(1.0, (0.01, 100.0)) *
-        Matern(
-            length_scale=1.0,
-            length_scale_bounds=(0.01, 100.0),
-            nu=2.5
-        )
+    matern25_kernel = Matern(
+        length_scale=1.0,
+        length_scale_bounds=(0.0001, 100.0),
+        nu=2.5
     )
 
     param_grid = {
