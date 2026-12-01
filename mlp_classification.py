@@ -8,6 +8,7 @@ from sklearn.model_selection import GridSearchCV, StratifiedKFold
 from sklearn.metrics import roc_auc_score, roc_curve
 from sklearn.preprocessing import StandardScaler
 from sklearn.pipeline import Pipeline
+from mlp_permutations import mlp_permutation_test
 
 
 def mlp_classification(final_brain_df, brain_cols, df_hr, ef_col,
@@ -86,6 +87,17 @@ def mlp_classification(final_brain_df, brain_cols, df_hr, ef_col,
         'mlp__activation': ['tanh'],
         'mlp__alpha': [0.001, 0.01, 0.1, 1.0, 10.0, 100.0]
     }
+
+    observed_auc, permuted_aucs, p_value = mlp_permutation_test(
+        X,
+        y,
+        pipeline,
+        param_grid,
+        n_permutations=10
+    )
+
+    print(f"Permutation test observed AUC: {observed_auc:.3f}")
+    print(f"Permutation p-value: {p_value:.4f}")
 
     fold_auc = []
     all_true = []
